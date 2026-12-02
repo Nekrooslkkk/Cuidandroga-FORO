@@ -299,6 +299,7 @@
       form.querySelector(".login-foto").innerHTML = CD.avatar(r.av);
       form.querySelector(".login-foto").classList.add("aparece");
       form.querySelector(".login-campos").innerHTML = '<p class="login-hola">¡Hola!</p><p class="login-nombre">' + CD.firma(r) + '</p><div class="barra-prog"><i></i></div>';
+      try { sessionStorage.setItem("cd_encuesta_completa_invitar", "1"); } catch (e) {}
       setTimeout(() => v.classList.add("entrando"), 1300);
       setTimeout(() => location.reload(), 1850);
     };
@@ -722,8 +723,19 @@
 
   function pintarTodo() { pintarBarra(); pintarAvisos(); pintarTablones(); pintarNotis(); pintarActivos(); pintarMin(); if (abierto) pintarHilo(true); }
   pintarTodo();
+  try {
+    if (sessionStorage.getItem("cd_encuesta_completa_invitar")) {
+      sessionStorage.removeItem("cd_encuesta_completa_invitar");
+      setTimeout(abrirInvitacionEncuestaCompleta, 650);
+    }
+  } catch (e) {}
   if (yo && yo.debeCambiarNombre) setTimeout(() => abrirCuenta("perfil"), 600);
   setInterval(llegaMensaje, 25000);
   setTimeout(llegaMensaje, 9000);
   setInterval(() => { pintarNotis(); }, 60000);
+
+  function abrirInvitacionEncuestaCompleta() {
+    const cuerpo = '<div class="dlg-cuerpo frag encuesta-invitacion"><p>Para responder la encuesta debes iniciar sesión en la página de la encuesta. La respuesta queda asociada a esa cuenta y el equipo administrador podrá revisarla; no es anónima.</p><div class="dlg-pie"><a class="btn-aero" href="encuesta.html">Ir a la encuesta</a><button type="button" class="btn-vista" data-cerrar>Ahora no</button></div></div>';
+    CD.modal(CD.cap("ENCUESTA") + cuerpo, "dialogo chico");
+  }
 })();

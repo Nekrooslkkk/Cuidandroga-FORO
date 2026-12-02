@@ -13,14 +13,17 @@
   <a class="marca" href="index.html" title="Volver al inicio"><h1>CUIDANDROGA</h1></a>
   <div class="barra-hueco"></div>
   <div class="acciones">
+    <span id="estadoCuenta" class="encuesta-cuenta"></span>
     <button id="btnTema" class="btn-pildora" title="Modo oscuro" aria-label="Modo oscuro"><span class="pildora"><i></i><i></i></span></button>
   </div>
 </header>
 <main class="pagina-centro">
-  <section class="ventana simple">
+  <section class="ventana simple encuesta-ventana">
     <div class="cap"><span class="cap-titulo">ENCUESTA</span><span class="cap-btns"><a class="cb cerrar" href="index.html" aria-label="Cerrar"></a></span></div>
     <div class="banda"><div class="banda-lineas"></div><div class="banda-brillo"></div><div class="banda-cont"><span class="banda-titulo">Encuesta</span></div></div>
-    <div class="simple-cuerpo frag"><p>Acá estará la encuesta.</p><a class="btn-aero" href="index.html">Volver al foro</a></div>
+    <div class="encuesta-pagina frag" id="encuestaPagina">
+      <div id="encuestaContenido" aria-live="polite"></div>
+    </div>
   </section>
 </main>
 <script src="js/vendor/d3-array.min.js"></script>
@@ -29,6 +32,7 @@
 <script src="js/datos.js"></script>
 <script src="js/nucleo.js"></script>
 <script src="js/fondo.js"></script>
-<script>CD.botonTema(CD.$("#btnTema"));</script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.58.0"></script>
+<script src="js/encuesta.js"></script>
 </body>
 </html>
