@@ -6,7 +6,7 @@ Las cuentas nuevas se crean desde **Regístrate**, el registro paso a paso que t
 
 ## Foro
 
-Los usuarios creados desde Registro y sus inicios de sesión usan Supabase Auth. Los mensajes, votos, perfiles de la demo y otros cambios del foro aún se guardan en cada navegador (localStorage), así que no se sincronizan entre dispositivos. Las cuentas locales de demostración que ya existan no pueden iniciar sesión en la encuesta.
+Los usuarios creados desde Registro y sus inicios de sesión usan Supabase Auth. Las publicaciones y respuestas nuevas del foro se guardan en Supabase y se muestran a todos; las publicaciones locales anteriores del usuario se migran al iniciar sesión con esa cuenta. Los votos, Likes, perfiles de demostración y otros ajustes locales aún se guardan en el navegador y no se sincronizan entre dispositivos. Las cuentas locales de demostración que ya existan no pueden publicar en el foro compartido ni iniciar sesión en la encuesta.
 
 ## Encuesta y Supabase
 

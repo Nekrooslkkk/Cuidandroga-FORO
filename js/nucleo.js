@@ -1,6 +1,6 @@
 /* CUIDANDROGA · nucleo.js
-   Estado de la demo, cuentas, roles, avatares, insignias y ventanas.
-   Todo se guarda en el navegador (localStorage): es una simulación sin servidor. */
+   Estado local de la demo, cuentas, roles, avatares, insignias y ventanas.
+   Las publicaciones de cuentas Supabase se sincronizan con el foro compartido. */
 (function () {
   "use strict";
   const CD = window.CD = window.CD || {};

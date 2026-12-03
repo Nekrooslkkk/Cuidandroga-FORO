@@ -178,7 +178,7 @@
     else { perfil.anio = +d.anio; perfil.edad = edadCalc(); perfil.edadAnioRegistro = ANIO; }
     if (d.estudia) { perfil.uni = d.uni; perfil.carrera = d.carrera; }
     if (!d.estudia && d.trabaja) perfil.ocupacion = d.ocupacion;
-    E.usuarios[id] = { id, nombre: "@" + d.nombre, rol: "usuario", on: true, authUser: true, emailVerified: true, emailVerificationRequired: false, av: d.av, sal, hash: CD.cifrar(sal, d.pass), perfil,
+    E.usuarios[id] = { id, nombre: "@" + d.nombre, authUsername: d.nombre, rol: "usuario", on: true, authUser: true, emailVerified: true, emailVerificationRequired: false, av: d.av, sal, hash: CD.cifrar(sal, d.pass), perfil,
       registro: iso(ahora), config: { avisarTodos: false, avisarParticipo: true, avisarLikes: true }, encuestaFinal: d.encuestaFinal };
     E.sesion = id;
     CD.notificar(id, { tipo: "bienvenida" });

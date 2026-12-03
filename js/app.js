@@ -9,11 +9,96 @@
   ic.megafono = '<svg class="ico" viewBox="0 0 16 16"><path d="M1.5 6h3l7-4v12l-7-4h-3zM5 10.5l1.2 4h2l-1-4"/></svg>';
   ic.folleto = '<svg class="ico" viewBox="0 0 16 16"><path d="M1.5 3l4.3-1.5 4.4 1.5 4.3-1.5v11.5l-4.3 1.5-4.4-1.5L1.5 14.5z"/></svg>';
 
-  const foro = id => E.foros.find(f => f.id === +id);
-  const msgPorId = id => { const f = foro(String(id).split("-")[0]); return f ? { f, m: f.mensajes.find(x => x.id === id) } : {}; };
+  const foro = id => E.foros.find(f => String(f.id) === String(id));
+  const msgPorId = id => { const key = String(id), sep = key.includes(":") ? key.indexOf(":") : key.indexOf("-"); const f = foro(sep < 0 ? key : key.slice(0, sep)); return f ? { f, m: f.mensajes.find(x => String(x.id) === key) } : {}; };
+  const etiquetaForo = f => f.displayId || f.id;
   const nombre = id => CD.u(id).nombre;
   const nLikes = m => (m.likes || 0) + Object.keys(E.likes[m.id] || {}).length;
   const participa = (f, uid) => f.mensajes.some(m => m.de === uid);
+
+  function usuarioRemoto(id, username) {
+    if (!E.usuarios[id]) E.usuarios[id] = { id, nombre: "@" + String(username || "usuario").replace(/^@/, ""), rol: "usuario", authUser: true, on: false,
+      av: { t: 0, f: 0 }, perfil: { correo: "", pub: { edad: false, estudios: false } }, config: {} };
+    return E.usuarios[id];
+  }
+  async function identidadRemota() {
+    if (!yo || !yo.authUser || !CD.Auth) return null;
+    const sessionResult = await CD.Auth.session(), session = sessionResult.data && sessionResult.data.session;
+    if (sessionResult.error || !session || session.user.id !== yo.id) return null;
+    let username = yo.authUsername || session.user.user_metadata && session.user.user_metadata.username;
+    if (!username) {
+      const profile = await CD.Auth.client.from("survey_profiles").select("username").eq("id", yo.id).single();
+      if (profile.error) return null;
+      username = profile.data.username; yo.authUsername = username;
+    }
+    return { id: session.user.id, username };
+  }
+  function idUnico() {
+    if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+    return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, c => { const r = Math.random() * 16 | 0; return (c === "x" ? r : (r & 3 | 8)).toString(16); });
+  }
+  const esForoSemilla = f => (CD.SEMILLA.foros || []).some(x => String(x.id) === String(f.id));
+  async function migrarForosLocales(identity) {
+    const client = CD.Auth.client;
+    for (const f of E.foros.filter(x => !x.remoteId && !esForoSemilla(x) && x.autor === identity.id)) {
+      const first = f.mensajes[0];
+      if (!first) continue;
+      const result = await client.from("forum_topics").insert({ author_id: identity.id, author_name: identity.username,
+        title: f.titulo, question: f.pregunta, body: first.texto, poll: f.encuesta || null }).select("id,created_at").single();
+      if (result.error) continue;
+      const remoteId = result.data.id; f.id = remoteId; f.remoteId = remoteId; f.cloudTopic = true; f.displayId = remoteId.slice(0, 8);
+      first.id = remoteId + ":root"; first.remoteKind = "topic"; first.remoteId = remoteId;
+      for (const reply of f.mensajes.slice(1).filter(m => m.de === identity.id)) {
+        const saved = await client.from("forum_messages").insert({ topic_id: remoteId, author_id: identity.id, author_name: identity.username, body: reply.texto }).select("id,created_at").single();
+        if (!saved.error) { reply.id = remoteId + ":" + saved.data.id; reply.remoteKind = "message"; reply.remoteId = saved.data.id; }
+      }
+    }
+    CD.guardar();
+  }
+  let syncInProgress = false, lastForumSync = 0;
+  async function sincronizarForo() {
+    if (!CD.Auth || syncInProgress) return;
+    syncInProgress = true;
+    try {
+      const client = CD.Auth.client, identity = await identidadRemota();
+      if (identity) await migrarForosLocales(identity);
+      const topicsResult = await client.from("forum_topics")
+        .select("id,author_id,author_name,title,question,body,poll,created_at,removed_by,removed_reason").order("created_at", { ascending: false }).limit(100);
+      if (topicsResult.error) return;
+      const messagesResult = await client.from("forum_messages").select("id,topic_id,author_id,author_name,body,created_at,removed_by,removed_reason").order("created_at", { ascending: false }).limit(1500);
+      if (messagesResult.error) return;
+      const oldForums = E.foros.filter(f => !f.cloudTopic);
+      const rowsByTopic = new Map();
+      (messagesResult.data || []).forEach(m => { const k = String(m.topic_id); if (!rowsByTopic.has(k)) rowsByTopic.set(k, []); rowsByTopic.get(k).push(m); });
+      oldForums.forEach(f => {
+        const already = new Set(f.mensajes.filter(m => m.remoteId).map(m => m.remoteId));
+        (rowsByTopic.get(String(f.id)) || []).forEach(row => {
+          if (already.has(row.id)) return;
+          usuarioRemoto(row.author_id, row.author_name);
+          f.mensajes.push({ id: String(f.id) + ":" + row.id, de: row.author_id, ts: Date.parse(row.created_at), likes: 0, texto: row.body,
+            remoteKind: "message", remoteId: row.id, ...(row.removed_by ? { eliminado: { por: row.removed_by, motivo: row.removed_reason || "" } } : {}) });
+        });
+        f.mensajes.sort((a, b) => (a.ts || 0) - (b.ts || 0));
+      });
+      const remoteForums = topicsResult.data.map(row => {
+        usuarioRemoto(row.author_id, row.author_name);
+        const rootId = row.id + ":root";
+        const messages = [{ id: rootId, de: row.author_id, ts: Date.parse(row.created_at), likes: 0, texto: row.body, remoteKind: "topic", remoteId: row.id,
+          ...(row.removed_by ? { eliminado: { por: row.removed_by, motivo: row.removed_reason || "" } } : {}) }];
+        (rowsByTopic.get(row.id) || []).forEach(m => {
+          usuarioRemoto(m.author_id, m.author_name);
+          messages.push({ id: row.id + ":" + m.id, de: m.author_id, ts: Date.parse(m.created_at), likes: 0, texto: m.body, remoteKind: "message", remoteId: m.id,
+            ...(m.removed_by ? { eliminado: { por: m.removed_by, motivo: m.removed_reason || "" } } : {}) });
+        });
+        messages.sort((a, b) => (a.ts || 0) - (b.ts || 0));
+        return { id: row.id, remoteId: row.id, cloudTopic: true, displayId: row.id.slice(0, 8), autor: row.author_id, titulo: row.title, pregunta: row.question,
+          ts: Date.parse(row.created_at), mensajes: messages, ...(row.poll ? { encuesta: row.poll } : {}) };
+      });
+      E.foros = oldForums.concat(remoteForums); CD.guardar(); lastForumSync = Date.now(); pintarTodo();
+      if (abierto) pintarHilo(true);
+    } catch (_) { /* Mantiene visibles las publicaciones locales si la red falla. */ }
+    finally { syncInProgress = false; }
+  }
 
   /* ===================== permisos ===================== */
   function necesitaCuenta(que) {
@@ -62,16 +147,16 @@
   }
 
   /* ===================== tablones ===================== */
-  function orden(f) { return (f.destacado ? 0 : 1e6) + (f.id > 12 ? -f.id : f.id); }
+  function orden(a, b) { return Number(!!b.destacado) - Number(!!a.destacado) || (b.ts || 0) - (a.ts || 0); }
   function pintarTablones() {
-    $("#tablones").innerHTML = E.foros.slice().sort((a, b) => orden(a) - orden(b)).map(f => {
+    $("#tablones").innerHTML = E.foros.slice().sort(orden).map(f => {
       const au = CD.u(f.autor), n = f.mensajes.filter(m => !m.eliminado).length;
       return '<button class="tablon' + (f.destacado ? " destacado" : "") + '" data-foro="' + f.id + '">' +
         '<div class="cap">' + (f.destacado ? '<span class="pin">' + ic.chincheta + '</span>' : "") + '<span class="cap-titulo">' + esc(f.titulo) + '</span>' +
         (f.encuesta ? '<span class="t-enc" title="Tiene encuesta">' + ic.encuesta + '</span>' : "") + '</div>' +
         '<div class="t-preg"><span>' + esc(f.pregunta) + '</span></div>' +
         '<div class="t-foto">' + CD.avatar(au.av) + (noLeidos[f.id] ? '<span class="t-nuevo"></span>' : "") +
-        '<div class="t-pie"><div><b>' + esc(au.nombre) + '</b><span class="t-foro"><span class="punto' + (CD.enLinea(au) ? "" : " off") + '"></span>Foro #' + f.id + '</span></div>' +
+        '<div class="t-pie"><div><b>' + esc(au.nombre) + '</b><span class="t-foro"><span class="punto' + (CD.enLinea(au) ? "" : " off") + '"></span>Foro #' + esc(etiquetaForo(f)) + '</span></div>' +
         '<span class="t-cont">' + n + '</span></div></div></button>';
     }).join("");
   }
@@ -188,28 +273,34 @@
   }
   function pintarHilo(mantenerScroll) {
     if (!abierto) return;
-    const f = foro(abierto.id), v = abierto.v, au = CD.u(f.autor);
+    const f = foro(abierto.id); if (!f) return;
+    const v = abierto.v, au = CD.u(f.autor);
     const lect = v.querySelector(".hm-lectura"), scroll = lect ? lect.scrollTop : 0, borrador = v.querySelector("#hmTexto");
     const texto = borrador ? borrador.value : "";
     const ids = [...new Set(f.mensajes.map(m => m.de))];
     const activos = Object.values(E.usuarios).filter(u => CD.enLinea(u) && !ids.includes(u.id));
-    v.innerHTML = '<div class="cap"><span class="cap-av">' + CD.avatar(au.av) + '</span><span class="cap-titulo">' + esc(f.titulo) + ' <span class="cap-num">(#' + f.id + ')</span></span>' +
+    v.innerHTML = '<div class="cap"><span class="cap-av">' + CD.avatar(au.av) + '</span><span class="cap-titulo">' + esc(f.titulo) + ' <span class="cap-num">(#' + esc(etiquetaForo(f)) + ')</span></span>' +
       '<span class="cap-btns"><button class="cb min" data-min-foro aria-label="Minimizar"></button><button class="cb cerrar" data-cerrar aria-label="Cerrar"></button></span></div>' +
       (esMod ? '<div class="hm-mod">' + ic.escudo + '<span>Moderación</span><button class="hm-btn" data-destacar="' + f.id + '">' + ic.chincheta + (f.destacado ? "Quitar destacado" : "Destacar foro") + '</button></div>' : "") +
       '<div class="hm-cuerpo"><aside class="hm-gente frag"><h4>En esta conversación</h4><ul>' + ids.map(id => filaGente(CD.u(id))).join("") + '</ul>' +
       '<h4>Usuarios activos</h4><ul>' + activos.map(filaGente).join("") + '</ul></aside>' +
       '<div class="hm-lectura frag">' + f.mensajes.map((m, i) => msgHTML(f, m, i)).join("") +
       (yo ? '<form class="hm-redactar" id="hmRedactar"><div class="hm-para">' + CD.av(yo) + '<span>Respondiendo a <b id="hmPara">' + esc(nombre(abierto.para)) + '</b></span></div>' +
-        '<textarea id="hmTexto" rows="3" placeholder="Escribe tu respuesta…" required>' + esc(texto) + '</textarea><div class="hm-enviar"><button class="btn-aero">Enviar</button></div></form>'
+        '<textarea id="hmTexto" rows="3" maxlength="12000" placeholder="Escribe tu respuesta…" required>' + esc(texto) + '</textarea><div class="hm-enviar"><button class="btn-aero">Enviar</button></div></form>'
         : '<div class="hm-login"><p>Para responder, dar Like o votar tienes que iniciar sesión.</p><button class="btn-aero" data-login>Iniciar sesión</button></div>') +
       '</div></div>';
     if (mantenerScroll) v.querySelector(".hm-lectura").scrollTop = scroll;
     const form = v.querySelector("#hmRedactar");
     if (form) form.onsubmit = e => { e.preventDefault(); responder(f, v.querySelector("#hmTexto").value.trim()); };
   }
-  function responder(f, texto) {
+  async function responder(f, texto) {
     if (!texto || necesitaCuenta("responder")) return;
-    const m = { id: f.id + "-" + f.mensajes.length, de: yo.id, ts: Date.now(), likes: 0, texto };
+    const identity = await identidadRemota();
+    if (!identity) return CD.toast("Inicia sesión con tu cuenta registrada para guardar la respuesta para todos.");
+    if (!f.remoteId && !esForoSemilla(f)) return CD.toast("Ese foro antiguo solo existe en este navegador. Publica un foro nuevo para compartirlo con todos.");
+    const saved = await CD.Auth.client.from("forum_messages").insert({ topic_id: String(f.remoteId || f.id), author_id: identity.id, author_name: identity.username, body: texto }).select("id,created_at").single();
+    if (saved.error) return CD.toast("No se pudo guardar la respuesta. Inténtalo otra vez.");
+    const m = { id: String(f.remoteId || f.id) + ":" + saved.data.id, de: identity.id, ts: Date.parse(saved.data.created_at), likes: 0, texto, remoteKind: "message", remoteId: saved.data.id };
     f.mensajes.push(m);
     const avisados = new Set([yo.id]);
     if (!avisados.has(f.autor)) { CD.notificar(f.autor, { tipo: "respuesta", de: yo.id, foro: f.id }); avisados.add(f.autor); }
@@ -252,6 +343,11 @@
     const { f, m } = msgPorId(mid); if (!m || !esMod) return;
     const motivo = await CD.preguntar("BORRAR MENSAJE", "Motivo (lo verá " + nombre(m.de) + ")", motivoBase || "Promueve el consumo", "Borrar mensaje");
     if (!motivo) return;
+    if (m.remoteKind) {
+      const table = m.remoteKind === "topic" ? "forum_topics" : "forum_messages";
+      const result = await CD.Auth.client.from(table).update({ removed_by: yo.id, removed_reason: motivo }).eq("id", m.remoteId);
+      if (result.error) return CD.toast("No se pudo guardar la moderación en el foro compartido.");
+    }
     m.eliminado = { por: yo.id, motivo };
     E.denuncias.forEach(d => { if (d.msg === mid) d.estado = "resuelta"; });
     CD.notificar(m.de, { tipo: "borrado", foro: f.id, por: yo.id, cita: m.texto.length > 90 ? m.texto.slice(0, 90) + "…" : m.texto });
@@ -308,13 +404,13 @@
           r = E.usuarios[uid];
           if (!r) {
             const sal = CD.nuevaSal();
-            r = E.usuarios[uid] = { id: uid, nombre: "@" + (profile.username || remote.data.user.user_metadata.username || "usuario"),
+            r = E.usuarios[uid] = { id: uid, nombre: "@" + (profile.username || remote.data.user.user_metadata.username || "usuario"), authUsername: profile.username || remote.data.user.user_metadata.username || "usuario",
               rol: profile.is_admin ? "admin" : "usuario", on: true, authUser: true, emailVerified: remote.data.email_confirmed,
               emailVerificationRequired: !!profile.email_verification_required, av: CD.avatarAzar(), sal, hash: CD.cifrar(sal, CD.nuevaSal()),
               perfil: { correo: remote.data.email || "", pub: { edad: false, estudios: false } },
               config: { avisarTodos: false, avisarParticipo: true, avisarLikes: true } };
           } else {
-            r.authUser = true; r.emailVerified = remote.data.email_confirmed; r.emailVerificationRequired = !!profile.email_verification_required;
+            r.authUser = true; r.authUsername = profile.username || r.authUsername; r.emailVerified = remote.data.email_confirmed; r.emailVerificationRequired = !!profile.email_verification_required;
             r.rol = profile.is_admin ? "admin" : (r.rol === "admin" ? "usuario" : r.rol);
           }
           E.sesion = uid; CD.guardar();
@@ -488,17 +584,17 @@
   const EMOS = ["😊", "😂", "😢", "😮", "😡", "👍", "🙏", "💚", "💊", "📚"];
   function abrirPublicar() {
     if (necesitaCuenta("publicar")) return;
-    const sig = Math.max(...E.foros.map(f => f.id)) + 1;
+    const sig = idUnico();
     const v = CD.modal(CD.cap("Nuevo foro - CUIDANDROGA") +
       CD.banda('<span class="pub-anim"><span class="papel"></span><span class="papel p2"></span></span><span class="banda-titulo">Publicar</span>', "messenger") +
       '<form class="pub frag"><div class="pub-barra"><button class="hm-btn" data-enviar>' + ic.responder + 'Enviar</button>' +
       '<button type="button" class="hm-btn" data-toggle-enc>' + ic.encuesta + 'Encuesta</button><span class="hm-esp"></span>' +
       '<span class="pub-emos">' + EMOS.map(e => '<button type="button" class="emo" data-emo="' + e + '">' + e + '</button>').join("") + '</span></div>' +
       '<div class="pub-campos"><span class="pub-et">De:</span><span class="pub-de">' + CD.av(yo) + CD.firma(yo) + '</span>' +
-      '<span class="pub-et">Para:</span><span class="pub-para">Foro #' + sig + ' (nuevo)</span>' +
+      '<span class="pub-et">Para:</span><span class="pub-para">Foro #' + sig.slice(0, 8) + ' (nuevo)</span>' +
       '<label class="pub-et" for="pTit">Título:</label><input id="pTit" name="titulo" maxlength="40" required>' +
       '<label class="pub-et" for="pPre">Pregunta:</label><input id="pPre" name="pregunta" maxlength="120" required placeholder="Lo que quieres preguntar o debatir"></div>' +
-      '<textarea name="texto" rows="7" required placeholder="Cuéntanos más…"></textarea>' +
+      '<textarea name="texto" rows="7" maxlength="12000" required placeholder="Cuéntanos más…"></textarea>' +
       '<fieldset class="pub-enc" hidden><legend>' + ic.encuesta + 'Encuesta (máximo 3 opciones)</legend>' +
       '<input name="ePre" maxlength="100" placeholder="Pregunta de la encuesta"><input name="e1" maxlength="60" placeholder="Opción 1"><input name="e2" maxlength="60" placeholder="Opción 2"><input name="e3" maxlength="60" placeholder="Opción 3 (opcional)">' +
       '<label class="check"><input type="checkbox" name="ePub"> Encuesta pública: todos pueden ver quién votó</label></fieldset>' +
@@ -518,16 +614,23 @@
     form.onsubmit = async e => {
       e.preventDefault();
       const err = form.querySelector(".error"), mal = t => { err.textContent = t; err.hidden = false; };
-      const f = { id: sig, autor: yo.id, titulo: form.titulo.value.trim(), pregunta: form.pregunta.value.trim(), ts: Date.now(),
-        mensajes: [{ id: sig + "-0", de: yo.id, ts: Date.now(), likes: 0, texto: form.texto.value.trim() }] };
+      const identity = await identidadRemota();
+      if (!identity) return mal("Inicia sesión con tu cuenta registrada para publicar en el foro compartido.");
+      const f = { id: sig, autor: identity.id, titulo: form.titulo.value.trim(), pregunta: form.pregunta.value.trim(), ts: Date.now(),
+        mensajes: [{ id: sig + ":root", de: identity.id, ts: Date.now(), likes: 0, texto: form.texto.value.trim() }] };
       if (!enc.hidden) {
         const ops = [form.e1.value, form.e2.value, form.e3.value].map(s => s.trim()).filter(Boolean);
         if (!form.ePre.value.trim() || ops.length < 2) return mal("La encuesta necesita una pregunta y al menos 2 opciones.");
         f.encuesta = { pregunta: form.ePre.value.trim(), publica: form.ePub.checked, opciones: ops.map(t => ({ t, votos: [] })) };
       }
       if (esMod && form.destacar.checked) f.destacado = true;
+      const saved = await CD.Auth.client.from("forum_topics").insert({ author_id: identity.id, author_name: identity.username, title: f.titulo,
+        question: f.pregunta, body: f.mensajes[0].texto, poll: f.encuesta || null }).select("id,created_at").single();
+      if (saved.error) return mal("No se pudo guardar la publicación para todos. Inténtalo otra vez.");
+      f.id = saved.data.id; f.remoteId = saved.data.id; f.cloudTopic = true; f.displayId = f.id.slice(0, 8); f.ts = Date.parse(saved.data.created_at);
+      f.mensajes[0].id = f.id + ":root"; f.mensajes[0].remoteKind = "topic"; f.mensajes[0].remoteId = f.id;
       v.cerrar();
-      await CD.progreso("Publicando…", "Subiendo tu foro a CUIDANDROGA", 1500);
+      await CD.progreso("Publicando…", "Guardando el foro para todos", 700);
       E.foros.push(f);
       if (esAdmin && form.aviso.checked) E.avisos.push({ id: CD.nuevoId("a"), autor: yo.id, titulo: f.titulo, texto: f.pregunta, fijo: form.fijo.checked, foro: f.id, ts: Date.now() });
       CD.guardar(); pintarTodo(); abrirForo(f.id);
@@ -712,12 +815,12 @@
     let b;
     if ((b = t.closest("[data-panel-usuario]"))) return abrirPanel("usuarios", b.dataset.panelUsuario);
     if ((b = t.closest("[data-perfil]"))) return abrirPerfil(b.dataset.perfil);
-    if ((b = t.closest("[data-foro]"))) { const id = +b.dataset.foro; if (b.classList.contains("clic-aca") || b.classList.contains("tarea") || !abierto || abierto.id !== id) abrirForo(id); return; }
+    if ((b = t.closest("[data-foro]"))) { const id = b.dataset.foro; if (b.classList.contains("clic-aca") || b.classList.contains("tarea") || !abierto || abierto.id !== id) abrirForo(id); return; }
     if ((b = t.closest("[data-like]"))) return darLike(b.dataset.like);
     if ((b = t.closest("[data-den]"))) return denunciar(b.dataset.den);
     if ((b = t.closest("[data-borrar]"))) return borrarMensaje(b.dataset.borrar);
     if ((b = t.closest("[data-advertir]"))) return advertir(b.dataset.advertir);
-    if ((b = t.closest("[data-votar]"))) { const [fid, op] = b.dataset.votar.split(":"); return votar(+fid, +op); }
+    if ((b = t.closest("[data-votar]"))) { const [fid, op] = b.dataset.votar.split(":"); return votar(fid, +op); }
     if ((b = t.closest("[data-desvotar]"))) { delete (E.votos[b.dataset.desvotar] || {})[yo.id]; CD.guardar(); return pintarHilo(true); }
     if ((b = t.closest("[data-destacar]"))) {
       const f = foro(b.dataset.destacar); f.destacado = !f.destacado;
@@ -727,7 +830,7 @@
       if (necesitaCuenta("responder")) return;
       const { m } = msgPorId(b.dataset.resp); abierto.para = m.de;
       $("#hmPara").textContent = nombre(m.de);
-      const ta = $("#hmTexto"); if (m.id.split("-")[1] !== "0" && !ta.value) ta.value = nombre(m.de) + " ";
+      const ta = $("#hmTexto"); if (!/:root$/.test(m.id) && !/-0$/.test(m.id) && !ta.value) ta.value = nombre(m.de) + " ";
       ta.scrollIntoView({ block: "center", behavior: "smooth" }); setTimeout(() => ta.focus(), 300); return;
     }
     if (t.closest("[data-min-foro]")) { minimizados.push(abierto.id); abierto.v.cerrar(); return pintarTareas(); }
@@ -768,6 +871,8 @@
     }
   }
   pintarTodo();
+  sincronizarForo();
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && Date.now() - lastForumSync > 60000) sincronizarForo(); });
   try {
     if (sessionStorage.getItem("cd_encuesta_completa_invitar")) {
       sessionStorage.removeItem("cd_encuesta_completa_invitar");

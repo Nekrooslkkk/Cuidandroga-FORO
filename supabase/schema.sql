@@ -85,3 +85,70 @@ values (1,
   'Esta encuesta tiene fines exclusivamente académicos. Su objetivo es conocer la percepción del estrés académico y el posible uso de medicamentos entre estudiantes de Derecho. La respuesta se asocia a tu cuenta para evitar respuestas duplicadas y permitir su revisión por el equipo administrador. No es anónima. La encuesta es realizada por estudiantes de la carrera de Periodismo UNAB.',
   '[]'::jsonb
 );
+
+-- Publicaciones del foro compartidas entre visitantes autenticados.
+create schema if not exists app_private;
+create or replace function app_private.is_forum_admin() returns boolean
+language sql stable security definer set search_path = '' as $$
+  select exists (
+    select 1 from public.survey_profiles p
+    where p.id = (select auth.uid()) and p.is_admin
+  );
+$$;
+revoke all on schema app_private from public, anon, authenticated;
+grant usage on schema app_private to authenticated;
+revoke all on function app_private.is_forum_admin() from public, anon, authenticated;
+grant execute on function app_private.is_forum_admin() to authenticated;
+
+create table public.forum_topics (
+  id uuid primary key default gen_random_uuid(),
+  author_id uuid not null references auth.users(id) on delete cascade,
+  author_name text not null,
+  title text not null check (char_length(title) between 1 and 40),
+  question text not null check (char_length(question) between 1 and 120),
+  body text not null check (char_length(body) between 1 and 12000),
+  poll jsonb,
+  created_at timestamptz not null default now(),
+  removed_by uuid references auth.users(id),
+  removed_reason text
+);
+
+create table public.forum_messages (
+  id uuid primary key default gen_random_uuid(),
+  topic_id text not null,
+  author_id uuid not null references auth.users(id) on delete cascade,
+  author_name text not null,
+  body text not null check (char_length(body) between 1 and 12000),
+  created_at timestamptz not null default now(),
+  removed_by uuid references auth.users(id),
+  removed_reason text
+);
+
+create index forum_topics_created_at_idx on public.forum_topics (created_at desc);
+create index forum_messages_topic_created_at_idx on public.forum_messages (topic_id, created_at asc);
+alter table public.forum_topics enable row level security;
+alter table public.forum_messages enable row level security;
+grant select on public.forum_topics, public.forum_messages to anon, authenticated;
+grant insert, update on public.forum_topics, public.forum_messages to authenticated;
+
+create policy "Everyone can read forum topics" on public.forum_topics
+for select to anon, authenticated using (true);
+create policy "Signed-in users publish their own topics" on public.forum_topics
+for insert to authenticated with check (
+  author_id = (select auth.uid()) and
+  author_name = (select p.username from public.survey_profiles p where p.id = (select auth.uid()))
+);
+create policy "Admins moderate forum topics" on public.forum_topics
+for update to authenticated using ((select app_private.is_forum_admin()))
+with check ((select app_private.is_forum_admin()));
+
+create policy "Everyone can read forum messages" on public.forum_messages
+for select to anon, authenticated using (true);
+create policy "Signed-in users publish their own messages" on public.forum_messages
+for insert to authenticated with check (
+  author_id = (select auth.uid()) and
+  author_name = (select p.username from public.survey_profiles p where p.id = (select auth.uid()))
+);
+create policy "Admins moderate forum messages" on public.forum_messages
+for update to authenticated using ((select app_private.is_forum_admin()))
+with check ((select app_private.is_forum_admin()));
