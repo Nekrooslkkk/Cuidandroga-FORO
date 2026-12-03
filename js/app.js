@@ -94,11 +94,13 @@
     solicitudRes: n => ({ ico: "escudo", t: n.ok ? "Aprobamos tu cambio de datos" : "No aprobamos tu cambio de datos", cuenta: true }),
     rol: n => ({ ico: "escudo", t: n.rol === "moderador" ? "Ahora eres moderador" : "Ya no eres moderador" }),
     suspension: n => ({ ico: "escudo", cls: "mod", t: n.si ? "Tu cuenta fue suspendida" : "Tu cuenta fue reactivada", s: n.si ? "Puedes leer, pero no participar." : "" }),
+    verificarCorreo: () => ({ ico: "sobre", t: "Verificar correo", s: "La verificación es opcional. Puedes configurarla en Mi cuenta → Notificaciones.", cuenta: true }),
     bienvenida: () => ({ ico: "estrella", t: "¡Bienvenido/a a CUIDANDROGA!", s: "Ya puedes responder, dar Like y votar en las encuestas." })
   };
   function pintarNotis() {
-    let h = '<a class="noti folleto" href="folleto.html"><span class="noti-ico">' + ic.folleto + '</span><span class="noti-c"><b>Observa el folleto</b><small>Lo que tienes que saber para cuidarte</small></span></a>';
-    if (!yo) h += '<button class="noti vacia" data-login><span class="noti-c"><small>Inicia sesión para ver tus notificaciones.</small></span></button>';
+    const folleto = '<a class="noti folleto" href="folleto.html"><span class="noti-ico">' + ic.folleto + '</span><span class="noti-c"><b>Observa el folleto</b><small>Lo que tienes que saber para cuidarte</small></span></a>';
+    let h = "";
+    if (!yo) h = folleto + '<button class="noti vacia" data-login><span class="noti-c"><small>Inicia sesión para ver tus notificaciones.</small></span></button>';
     else {
       const lista = E.notis[yo.id] || [];
       lista.forEach(n => {
@@ -108,6 +110,7 @@
           '<span class="noti-meta">' + (d.foro ? "Foro #" + d.foro + " · " : "") + CD.hace(CD.tsDe(n)) + '</span></span></button>';
       });
       if (!lista.length) h += '<div class="noti vacia"><span class="noti-c"><small>No tienes notificaciones nuevas.</small></span></div>';
+      h += folleto;
     }
     $("#notiLista").innerHTML = h;
     const n = yo ? (E.notis[yo.id] || []).length : 0;
@@ -286,15 +289,37 @@
     const v = CD.modal(CD.cap("LOGIN") + CD.banda('<span class="banda-titulo">LOGIN</span>') +
       '<form class="login frag" autocomplete="on"><div class="login-foto">' + CD.avatar(CD.avatarAzar()) + '</div><div class="login-campos">' +
       (msg ? '<p class="nota">' + esc(msg) + '</p>' : "") +
-      '<label>Nombre de usuario<input name="u" autocomplete="username" placeholder="@nombre" required></label>' +
-      '<label>Contraseña<input name="p" type="password" autocomplete="current-password" required></label><p class="error" hidden></p>' +
+      '<label>Nombre de usuario o correo<input name="u" autocomplete="username" placeholder="@nombre o correo@ejemplo.cl" required></label>' +
+      '<label>Contraseña<input name="p" type="password" autocomplete="current-password" required></label><button type="button" class="btn-vista ver-pass" data-show-password>Mostrar contraseña</button><p class="error" hidden></p>' +
       '<button class="btn-aero grande">Entrar</button>' +
       '<p class="login-links">¿No estás registrado? <a href="registro.html">Regístrate</a></p>' +
       '<p class="login-links"><a href="#" data-olvide>¿Olvidaste tu contraseña?</a></p></div></form>', "dialogo login-v");
     const form = v.querySelector("form");
-    form.onsubmit = e => {
+    form.querySelector("[data-show-password]").onclick = e => { const input = form.p; input.type = input.type === "password" ? "text" : "password"; e.currentTarget.textContent = input.type === "password" ? "Mostrar contraseña" : "Ocultar contraseña"; };
+    form.onsubmit = async e => {
       e.preventDefault();
-      const r = CD.login(form.u.value, form.p.value), err = form.querySelector(".error");
+      const err = form.querySelector(".error");
+      const local = CD.porNombre(form.u.value) || CD.porCorreo(form.u.value);
+      let r = local && !local.authUser ? CD.login(form.u.value, form.p.value) : "Usar acceso Supabase";
+      if (typeof r === "string" && CD.Auth) {
+        const remote = await CD.Auth.signIn(form.u.value, form.p.value);
+        if (!remote.error) {
+          const uid = remote.data.user.id, profile = remote.data.profile || {};
+          r = E.usuarios[uid];
+          if (!r) {
+            const sal = CD.nuevaSal();
+            r = E.usuarios[uid] = { id: uid, nombre: "@" + (profile.username || remote.data.user.user_metadata.username || "usuario"),
+              rol: profile.is_admin ? "admin" : "usuario", on: true, authUser: true, emailVerified: remote.data.email_confirmed,
+              emailVerificationRequired: !!profile.email_verification_required, av: CD.avatarAzar(), sal, hash: CD.cifrar(sal, CD.nuevaSal()),
+              perfil: { correo: remote.data.email || "", pub: { edad: false, estudios: false } },
+              config: { avisarTodos: false, avisarParticipo: true, avisarLikes: true } };
+          } else {
+            r.authUser = true; r.emailVerified = remote.data.email_confirmed; r.emailVerificationRequired = !!profile.email_verification_required;
+            r.rol = profile.is_admin ? "admin" : (r.rol === "admin" ? "usuario" : r.rol);
+          }
+          E.sesion = uid; CD.guardar();
+        } else r = remote.error.message;
+      }
       if (typeof r === "string") { err.textContent = r; err.hidden = false; v.classList.remove("temblor"); void v.offsetWidth; v.classList.add("temblor"); return; }
       form.querySelector(".login-foto").innerHTML = CD.avatar(r.av);
       form.querySelector(".login-foto").classList.add("aparece");
@@ -365,7 +390,9 @@
       if (tab === "notis") cuerpo =
         '<label class="check"><input type="checkbox" data-cfg="avisarParticipo"' + (c.avisarParticipo ? " checked" : "") + '> Respuestas en foros donde participo</label>' +
         '<label class="check"><input type="checkbox" data-cfg="avisarLikes"' + (c.avisarLikes ? " checked" : "") + '> Likes a mis mensajes</label>' +
-        '<label class="check"><input type="checkbox" data-cfg="avisarTodos"' + (c.avisarTodos ? " checked" : "") + '> Mensajes nuevos en todos los foros</label>';
+        '<label class="check"><input type="checkbox" data-cfg="avisarTodos"' + (c.avisarTodos ? " checked" : "") + '> Mensajes nuevos en todos los foros</label>' +
+        '<h4>Verificación de correo</h4>' +
+        (yo.authUser ? '<label class="check"><input type="checkbox" data-verify-email' + (yo.emailVerificationRequired ? " checked" : "") + '> Pedir confirmación por correo (opcional)</label><p class="nota">Si la activas, enviaremos el enlace a tu correo. Puedes desactivarla aquí cuando quieras.</p>' : '<p class="nota">Inicia sesión con tu cuenta de Supabase para configurar la verificación opcional.</p>');
       if (tab === "diseno") cuerpo =
         '<label class="check"><input type="checkbox" data-pref="oscuro"' + (CD.prefs.tema === "oscuro" ? " checked" : "") + '> Modo oscuro</label>' +
         '<label class="check"><input type="checkbox" data-pref="fondo"' + (CD.prefs.fondo ? " checked" : "") + '> Fondo animado</label>' +
@@ -392,12 +419,22 @@
       const b = e.target.closest("button"); if (!b) return;
       if (b.dataset.tab) { tab = b.dataset.tab; pintar(); }
       else if (b.hasAttribute("data-guardar-foto")) { yo.av = editor.valor(); CD.guardar(); CD.toast("Foto guardada."); pintar(); pintarTodo(); }
-      else if (b.hasAttribute("data-salir")) { CD.logout(); location.reload(); }
+      else if (b.hasAttribute("data-salir")) { Promise.resolve(CD.Auth && CD.Auth.signOut()).finally(() => { CD.logout(); location.reload(); }); }
     });
     v.addEventListener("change", e => {
       const t = e.target;
       if (t.dataset.pub) { yo.perfil.pub[t.dataset.pub] = t.checked; CD.guardar(); pintar(); pintarTodo(); }
       else if (t.dataset.cfg) { yo.config[t.dataset.cfg] = t.checked; CD.guardar(); }
+      else if (t.hasAttribute("data-verify-email")) {
+        t.disabled = true;
+        CD.Auth.setVerification(t.checked).then(result => {
+          t.disabled = false;
+          if (result.error) { CD.toast(result.error.message); pintar(); return; }
+          yo.emailVerificationRequired = t.checked; yo.config.verificarCorreo = t.checked; CD.guardar();
+          CD.toast(t.checked ? "Te enviamos el enlace de verificación." : "La verificación quedó desactivada.");
+          pintar();
+        });
+      }
       else if (t.dataset.pref) {
         if (t.dataset.pref === "oscuro") CD.prefs.tema = t.checked ? "oscuro" : "claro"; else CD.prefs[t.dataset.pref] = t.checked;
         CD.guardarPrefs();
@@ -700,7 +737,7 @@
       const n = (E.notis[yo.id] || []).find(x => x.id === b.dataset.noti); if (!n) return;
       const d = (TIPOS[n.tipo] || (() => ({})))(n);
       if (d.panel && esMod) return abrirPanel(d.panel);
-      if (d.cuenta) return abrirCuenta(n.tipo === "solicitudRes" ? "seguridad" : "perfil");
+      if (d.cuenta) return abrirCuenta(n.tipo === "solicitudRes" ? "seguridad" : n.tipo === "verificarCorreo" ? "notis" : "perfil");
       if (d.foro) {
         const f = foro(d.foro), quien = n.tipo === "borrado" ? f.mensajes.find(m => m.eliminado && m.de === yo.id) : n.de ? f.mensajes.slice().reverse().find(m => m.de === n.de) : null;
         return abrirForo(d.foro, quien && quien.id);
@@ -722,6 +759,14 @@
   CD.botonTema($("#btnTema"));
 
   function pintarTodo() { pintarBarra(); pintarAvisos(); pintarTablones(); pintarNotis(); pintarActivos(); pintarMin(); if (abierto) pintarHilo(true); }
+  if (yo && yo.perfil && yo.perfil.correo) {
+    yo.config = yo.config || {};
+    if (!yo.config.verificacionCorreoNotificada) {
+      CD.notificar(yo.id, { tipo: "verificarCorreo" });
+      yo.config.verificacionCorreoNotificada = true;
+      CD.guardar();
+    }
+  }
   pintarTodo();
   try {
     if (sessionStorage.getItem("cd_encuesta_completa_invitar")) {

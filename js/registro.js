@@ -15,8 +15,9 @@
   const maxNacimiento = () => { const h = hoy(); return iso(new Date(h.getFullYear() - 18, h.getMonth(), h.getDate())); };
   const ANIO = hoy().getFullYear();
 
+  const volverEncuesta = new URLSearchParams(location.search).get("next") === "encuesta";
   const d = { edadModo: null, anio: "", cumplio: null, nacimiento: "", sexo: "", genero: "", correo: "", estudia: null, uni: "", carrera: "",
-    trabaja: null, ocupacion: "", pub: { estudios: true, edad: true }, nombre: "", av: CD.avatarAzar(), pass: "", pass2: "", encuestaFinal: null };
+    trabaja: null, ocupacion: "", pub: { estudios: true, edad: true }, nombre: "", av: CD.avatarAzar(), pass: "", pass2: "", encuestaFinal: volverEncuesta ? true : null };
 
   const edadCalc = () => {
     if (d.edadModo === "fecha" && d.nacimiento) return CD.edadDesdeFecha(d.nacimiento, hoy());
@@ -79,9 +80,9 @@
     { id: "foto", et: "Foto", titulo: "¿Quieres elegir una foto de usuario?",
       html: () => '<p class="reg-sub">Sube una foto o arma tu avatar.</p><div id="regEditor"></div>', leer: () => null, res: () => d.av.img ? "Foto subida" : "Avatar" },
     { id: "pass", et: "Contraseña", titulo: "Crea tu contraseña",
-      html: () => '<label>Contraseña<input type="password" data-input="pass" value="' + esc(d.pass) + '" autocomplete="new-password"></label><ul class="reglas">' +
+      html: () => '<label>Contraseña<input type="password" data-input="pass" value="' + esc(d.pass) + '" autocomplete="new-password"></label><button type="button" class="btn-vista ver-pass" data-toggle-pass="pass">Mostrar contraseña</button><ul class="reglas">' +
         CD.reglasPass(d.pass).map(r => '<li class="' + (r.ok ? "ok" : "") + '">' + r.t + '</li>').join("") + '</ul>' +
-        '<label>Repite la contraseña<input type="password" data-input="pass2" value="' + esc(d.pass2) + '" autocomplete="new-password"></label>',
+        '<label>Repite la contraseña<input type="password" data-input="pass2" value="' + esc(d.pass2) + '" autocomplete="new-password"></label><button type="button" class="btn-vista ver-pass" data-toggle-pass="pass2">Mostrar contraseña</button>',
       leer: () => !CD.passFuerte(d.pass) ? "La contraseña todavía no cumple todo." : d.pass !== d.pass2 ? "Las contraseñas no coinciden." : null,
       res: () => d.pass ? "••••••••" : "" },
     { id: "encuesta", et: "Encuesta final", titulo: "¿Quieres contestar nuestra encuesta final?", html: () => siNo("encuestaFinal", d.encuestaFinal),
@@ -91,7 +92,7 @@
         '<tr><th>' + p.et + '</th><td>' + (p.id === "foto" ? '<span class="act-av">' + CD.avatar(d.av) + '</span>' : esc(p.res())) + '</td><td><button type="button" class="link" data-ir="' + p.id + '">Cambiar</button></td></tr>').join("") + '</table>',
       leer: () => null, res: () => "" }
   ];
-  const visibles = () => PASOS.filter(p => !p.visible || p.visible());
+  const visibles = () => PASOS.filter(p => (!p.visible || p.visible()) && !(volverEncuesta && p.id === "encuesta"));
   let actual = "edad", editando = false, editor = null;
   const vistos = new Set(["edad"]);
 
@@ -121,6 +122,11 @@
 
   document.addEventListener("click", e => {
     const b = e.target.closest("button"); if (!b) return;
+    if (b.dataset.togglePass) {
+      const input = $("#regPaso [data-input=\"" + b.dataset.togglePass + "\"]");
+      if (input) { input.type = input.type === "password" ? "text" : "password"; b.textContent = input.type === "password" ? "Mostrar contraseña" : "Ocultar contraseña"; }
+      return;
+    }
     if (b.dataset.campo) {
       const c = b.dataset.campo, v = b.dataset.valor;
       d[c] = v === "si" ? true : v === "no" ? false : v;
@@ -163,14 +169,16 @@
   $("#regCuerpo").addEventListener("keydown", e => { if (e.key === "Enter" && e.target.tagName === "INPUT") { e.preventDefault(); $("#regSig").click(); } });
 
   async function crear() {
-    const id = "u" + Date.now().toString(36), sal = CD.nuevaSal(), ahora = hoy();
+    const account = await CD.Auth.signUp({ email: d.correo.toLowerCase(), username: d.nombre, password: d.pass });
+    if (account.error) return error(account.error.message);
+    const id = account.data.user.id, sal = CD.nuevaSal(), ahora = hoy();
     const perfil = { edadModo: d.edadModo, sexo: d.sexo, genero: d.genero, correo: d.correo.toLowerCase(), estudia: d.estudia,
       trabaja: d.estudia ? false : d.trabaja, pub: Object.assign({}, d.pub) };
     if (d.edadModo === "fecha") perfil.nacimiento = d.nacimiento;
     else { perfil.anio = +d.anio; perfil.edad = edadCalc(); perfil.edadAnioRegistro = ANIO; }
     if (d.estudia) { perfil.uni = d.uni; perfil.carrera = d.carrera; }
     if (!d.estudia && d.trabaja) perfil.ocupacion = d.ocupacion;
-    E.usuarios[id] = { id, nombre: "@" + d.nombre, rol: "usuario", on: true, av: d.av, sal, hash: CD.cifrar(sal, d.pass), perfil,
+    E.usuarios[id] = { id, nombre: "@" + d.nombre, rol: "usuario", on: true, authUser: true, emailVerified: true, emailVerificationRequired: false, av: d.av, sal, hash: CD.cifrar(sal, d.pass), perfil,
       registro: iso(ahora), config: { avisarTodos: false, avisarParticipo: true, avisarLikes: true }, encuestaFinal: d.encuestaFinal };
     E.sesion = id;
     CD.notificar(id, { tipo: "bienvenida" });

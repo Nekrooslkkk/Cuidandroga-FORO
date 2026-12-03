@@ -2,23 +2,15 @@
 
 Abre `index.html` en el navegador o entra al link de GitHub Pages.
 
-## Cuentas de prueba
-
-| Usuario | Contraseña | Rol |
-|---|---|---|
-| `@PepitoPérez` | `1234` | Usuario |
-| `@JuanPérez` | `1234` | Moderador |
-| `@admin` | `1234` | Administrador |
-
-Las cuentas nuevas se crean en **Regístrate** (desde el botón LOGIN) y necesitan una contraseña fuerte.
+Las cuentas nuevas se crean desde **Regístrate**, el registro paso a paso que también se ofrece desde la encuesta. Para iniciar sesión se puede usar el nombre de usuario o el correo.
 
 ## Foro
 
-El foro sigue siendo una simulación: sus cuentas de prueba, mensajes, votos y cambios se guardan en cada navegador (localStorage). Lo que haga una persona en su celular no lo ve otra en el suyo. El administrador puede volver la demo a cero en Panel → Datos → «Restablecer la demo». Este acceso de demostración todavía es independiente del acceso real de Supabase que utiliza la encuesta.
+Los usuarios creados desde Registro y sus inicios de sesión usan Supabase Auth. Los mensajes, votos, perfiles de la demo y otros cambios del foro aún se guardan en cada navegador (localStorage), así que no se sincronizan entre dispositivos. Las cuentas locales de demostración que ya existan no pueden iniciar sesión en la encuesta.
 
 ## Encuesta y Supabase
 
-La encuesta usa Supabase Auth y la base de datos del proyecto conectado. Para contestar hay que iniciar sesión con correo y contraseña; una cuenta solo puede enviar una respuesta, y esta queda asociada a su usuario para impedir duplicados. Por eso **no es anónima**: el equipo administrador puede revisar las respuestas. Ya no se envía nada a Google Forms.
+La encuesta usa las mismas cuentas de Supabase Auth y su base de datos. Puedes iniciar sesión con nombre de usuario o correo; una cuenta solo puede enviar una respuesta, que queda asociada a su usuario. Por eso **no es anónima**: el equipo administrador puede revisar las respuestas. Ya no se envía nada a Google Forms. La confirmación del correo no se pide al crear la cuenta; se puede activar desde Mi cuenta → Notificaciones.
 
 El editor y la revisión de respuestas aparecen en `encuesta.html` para los usuarios cuyo perfil tenga `is_admin = true`. Para asignar ese permiso, primero crea la cuenta desde la página de la encuesta y luego ejecuta en el SQL Editor de Supabase, sustituyendo el correo:
 

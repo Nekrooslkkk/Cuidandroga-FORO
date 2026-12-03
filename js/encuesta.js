@@ -48,9 +48,7 @@
     ]
   };
 
-  const SUPABASE_URL = "https://lbikxnybdpmegvyuvzgf.supabase.co";
-  const SUPABASE_KEY = "sb_publishable_Clp90myn97JtNM0KJehvaw_ybwPIbFX";
-  const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+  const supabase = CD.Auth.client;
   const root = document.getElementById("encuestaContenido");
   const html = value => String(value == null ? "" : value).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const lineas = value => html(value).replace(/\n/g, "<br>");
@@ -59,28 +57,25 @@
   function authView(note) {
     document.getElementById("estadoCuenta").textContent = "Sin sesión";
     root.innerHTML = '<div class="encuesta-intro"><h2>' + html(FORM.title) + '</h2><p>Inicia sesión para responder. Tu respuesta quedará asociada a tu cuenta para evitar duplicados y permitir que el equipo administrador la revise. No es anónima; solo podrás enviarla una vez.</p></div>' +
-      '<form id="authForm" class="encuesta-auth"><label>Correo<input type="email" name="email" autocomplete="email" required></label>' +
-      '<label>Contraseña<input type="password" name="password" minlength="6" autocomplete="current-password" required></label>' +
-      '<label id="usernameWrap" hidden>Nombre de usuario<input type="text" name="username" maxlength="24" autocomplete="username"></label>' +
+      '<form id="authForm" class="encuesta-auth"><label>Nombre de usuario o correo<input type="text" name="email" autocomplete="username" required></label>' +
+      '<label>Contraseña<input type="password" name="password" autocomplete="current-password" required></label><button type="button" class="btn-vista ver-pass" data-show-password>Mostrar contraseña</button>' +
       '<p id="authError" class="error" role="alert" ' + (note ? '' : 'hidden') + '>' + html(note || "") + '</p>' +
-      '<div class="encuesta-acciones"><button class="btn-aero grande" id="authSubmit">Iniciar sesión</button><button class="btn-vista" type="button" id="authToggle">Crear cuenta</button><a class="btn-vista" href="index.html">Volver al foro</a></div></form>';
-    const form = document.getElementById("authForm"), toggle = document.getElementById("authToggle"), username = document.getElementById("usernameWrap");
-    let signup = false;
-    toggle.onclick = () => { signup = !signup; username.hidden = !signup; form.elements.password.autocomplete = signup ? "new-password" : "current-password"; document.getElementById("authSubmit").textContent = signup ? "Crear cuenta" : "Iniciar sesión"; toggle.textContent = signup ? "Ya tengo cuenta" : "Crear cuenta"; };
+      '<div class="encuesta-acciones"><button class="btn-aero grande" id="authSubmit">Iniciar sesión</button><a class="btn-vista" href="registro.html?next=encuesta">Crear cuenta con el registro del foro</a><a class="btn-vista" href="index.html">Volver al foro</a></div></form>';
+    const form = document.getElementById("authForm");
+    form.querySelector("[data-show-password]").onclick = e => { const input = form.elements.password; input.type = input.type === "password" ? "text" : "password"; e.currentTarget.textContent = input.type === "password" ? "Mostrar contraseña" : "Ocultar contraseña"; };
     form.onsubmit = async e => {
       e.preventDefault(); const submit = document.getElementById("authSubmit"); submit.disabled = true;
-      const email = form.elements.email.value.trim().toLowerCase(), password = form.elements.password.value;
-      const result = signup ? await supabase.auth.signUp({ email, password, options: { emailRedirectTo: window.location.href, data: { username: form.elements.username.value.trim() || email.split("@")[0] } } }) : await supabase.auth.signInWithPassword({ email, password });
+      const identifier = form.elements.email.value.trim(), password = form.elements.password.value;
+      const result = await CD.Auth.signIn(identifier, password);
       submit.disabled = false;
       if (result.error) { const er = document.getElementById("authError"); er.textContent = result.error.message; er.hidden = false; return; }
-      if (signup && !result.data.session) { authView("Cuenta creada. Revisa tu correo para confirmar la cuenta y luego inicia sesión."); return; }
       await start(result.data.user);
     };
   }
 
   async function start(current) {
     user = current;
-    const p = await supabase.from("survey_profiles").select("username,is_admin").eq("id", user.id).single();
+    const p = await supabase.from("survey_profiles").select("username,is_admin,email,email_verification_required").eq("id", user.id).single();
     if (p.error) { authView("No se pudo cargar el perfil. Actualiza la página e inténtalo otra vez."); return; }
     profile = p.data;
     const c = await supabase.from("survey_config").select("title,description,sections").eq("id", 1).single();

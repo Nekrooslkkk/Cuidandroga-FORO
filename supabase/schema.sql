@@ -6,9 +6,13 @@
 create table public.survey_profiles (
   id uuid primary key references auth.users(id) on delete cascade,
   username text not null,
+  email text,
   is_admin boolean not null default false,
+  email_verification_required boolean not null default false,
   created_at timestamptz not null default now()
 );
+create unique index survey_profiles_username_ci_idx on public.survey_profiles (lower(username));
+create unique index survey_profiles_email_ci_idx on public.survey_profiles (lower(email)) where email is not null;
 
 create table public.survey_config (
   id integer primary key check (id = 1),
@@ -65,8 +69,8 @@ using ((select auth.uid()) = user_id or exists (select 1 from public.survey_prof
 create function public.create_survey_profile() returns trigger
 language plpgsql security definer set search_path = '' as $$
 begin
-  insert into public.survey_profiles (id, username)
-  values (new.id, coalesce(nullif(new.raw_user_meta_data ->> 'username', ''), split_part(new.email, '@', 1)));
+  insert into public.survey_profiles (id, username, email)
+  values (new.id, coalesce(nullif(new.raw_user_meta_data ->> 'username', ''), split_part(new.email, '@', 1)), new.email);
   return new;
 end;
 $$;

@@ -131,7 +131,8 @@
 
   /* login: devuelve el usuario o un texto de error */
   CD.login = (nombre, pass) => {
-    const u = CD.porNombre(nombre);
+    const identificador = String(nombre || "").trim();
+    const u = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(identificador) ? CD.porCorreo(identificador) : CD.porNombre(identificador);
     if (!u || CD.cifrar(u.sal, pass) !== u.hash) return "El nombre de usuario o la contraseña no coinciden.";
     CD.E.sesion = u.id; CD.guardar(); return u;
   };

@@ -6,6 +6,8 @@
   const CD = window.CD;
   const fondo = document.getElementById("fondo");
   if (!fondo) return;
+  const movil = window.matchMedia("(max-width: 640px)").matches;
+  const pocoRendimiento = movil || (navigator.hardwareConcurrency || 4) <= 4;
 
   fondo.innerHTML =
     '<div class="f-oscuro"><div class="abstracto"></div><div class="abstracto-velo"></div>' +
@@ -17,14 +19,16 @@
   const gotas = fondo.querySelector(".gotas");
   const semillas = [[6, 14, 46], [11, 22, 18], [15, 9, 12], [24, 68, 34], [31, 40, 14], [38, 82, 22], [47, 16, 26], [55, 58, 60], [61, 30, 12],
     [68, 74, 30], [74, 12, 40], [79, 47, 16], [86, 88, 20], [91, 26, 54], [95, 62, 14], [20, 90, 16], [43, 50, 10], [65, 92, 12]];
-  gotas.innerHTML = semillas.map((s, i) => '<i style="left:' + s[0] + '%;top:' + s[1] + '%;width:' + s[2] + 'px;height:' + Math.round(s[2] * 1.06) + 'px;animation-delay:-' + (i * 2.3) + 's;animation-duration:' + (14 + (i % 5) * 4) + 's"></i>').join("") +
-    Array.from({ length: 40 }, (_, i) => '<b style="left:' + ((i * 37) % 100) + '%;top:' + ((i * 53) % 100) + '%;animation-delay:-' + (i * .7) + 's"></b>').join("");
+  const semillasVisibles = movil ? semillas.slice(0, 10) : semillas;
+  const brillos = movil ? 14 : 40;
+  gotas.innerHTML = semillasVisibles.map((s, i) => '<i style="left:' + s[0] + '%;top:' + s[1] + '%;width:' + s[2] + 'px;height:' + Math.round(s[2] * 1.06) + 'px;animation-delay:-' + (i * 2.3) + 's;animation-duration:' + (14 + (i % 5) * 4) + 's"></i>').join("") +
+    Array.from({ length: brillos }, (_, i) => '<b style="left:' + ((i * 37) % 100) + '%;top:' + ((i * 53) % 100) + '%;animation-delay:-' + (i * .7) + 's"></b>').join("");
 
   const cv = document.getElementById("cintas"), ctx = cv.getContext("2d");
   const pc = document.getElementById("planeta"), pctx = pc.getContext("2d");
   let W = 0, H = 0, dpr = 1;
   function medir() {
-    dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    dpr = Math.min(window.devicePixelRatio || 1, movil ? 1 : 1.25);
     W = window.innerWidth; H = window.innerHeight;
     cv.width = W * dpr; cv.height = H * dpr; cv.style.width = W + "px"; cv.style.height = H + "px";
     const R = planetaR();
@@ -32,7 +36,7 @@
     pc.style.left = (W * .2 - R * 1.3) + "px"; pc.style.top = (H * .6 - R * 1.3 - R * .18) + "px";
     dibujar(performance.now(), true);
   }
-  const planetaR = () => Math.max(90, Math.min(W, H) * .24);
+  const planetaR = () => Math.max(movil ? 72 : 90, Math.min(W, H) * (movil ? .19 : .24));
   const oscuro = () => document.documentElement.dataset.tema === "oscuro";
 
   /* ---------- cintas: muchas líneas finas que forman una seda que se tuerce ---------- */
@@ -46,8 +50,9 @@
     const esp = c.esp.map((e, j) => e * H * Math.sin(t * c.vel * 1.7 + c.fase * (j + 1)));
     const xs = [-.1 * W, .3 * W + Math.sin(t * c.vel + c.fase) * W * .08, .68 * W + Math.cos(t * c.vel * 1.2 + c.fase) * W * .08, 1.1 * W];
     ctx.globalCompositeOperation = mezcla;
-    for (let i = 0; i < c.n; i++) {
-      const s = i / (c.n - 1) - .5, centro = 1 - Math.abs(s) * 2;
+    const lineas = pocoRendimiento ? Math.max(8, Math.round(c.n * .55)) : c.n;
+    for (let i = 0; i < lineas; i++) {
+      const s = i / (lineas - 1) - .5, centro = 1 - Math.abs(s) * 2;
       ctx.strokeStyle = colorLinea(.10 + centro * .32);
       ctx.lineWidth = .7 + centro * .5;
       ctx.beginPath();
@@ -99,9 +104,9 @@
   }
 
   /* ---------- bucle ---------- */
-  let ultimo = 0;
-  const lento = (navigator.hardwareConcurrency || 4) <= 2;
-  const intervalo = lento ? 66 : 33;
+  let ultimo = 0, raf = 0;
+  const intervalo = movil ? 50 : pocoRendimiento ? 66 : 33;
+  const puedeAnimar = () => !document.hidden && !CD.prefs.sobria && !!CD.prefs.fondo;
   function dibujar(t, forzar) {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);
@@ -117,15 +122,18 @@
     }
   }
   function bucle(t) {
-    requestAnimationFrame(bucle);
-    if (document.hidden || CD.prefs.sobria || !CD.prefs.fondo) return;
-    if (t - ultimo < intervalo) return;
-    ultimo = t;
-    dibujar(t);
+    raf = 0;
+    if (!puedeAnimar()) return;
+    if (t - ultimo >= intervalo) { ultimo = t; dibujar(t); }
+    raf = requestAnimationFrame(bucle);
   }
-  window.addEventListener("resize", medir);
-  document.addEventListener("cd-prefs", () => dibujar(performance.now(), true));
-  new MutationObserver(() => dibujar(performance.now(), true)).observe(document.documentElement, { attributes: true, attributeFilter: ["data-tema"] });
+  function iniciar() { if (puedeAnimar() && !raf) raf = requestAnimationFrame(bucle); }
+  function detener() { if (raf) cancelAnimationFrame(raf); raf = 0; }
+  let resizeTimer = 0;
+  window.addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(medir, 120); }, { passive: true });
+  document.addEventListener("visibilitychange", () => { if (puedeAnimar()) iniciar(); else detener(); });
+  document.addEventListener("cd-prefs", () => { dibujar(performance.now(), true); if (puedeAnimar()) iniciar(); else detener(); });
+  new MutationObserver(() => { dibujar(performance.now(), true); iniciar(); }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-tema"] });
   medir();
-  requestAnimationFrame(bucle);
+  iniciar();
 })();
